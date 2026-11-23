@@ -1,0 +1,12 @@
+{
+  "event_type": "DEV_MODE_STATUS_UPDATE",
+  "file_key": "ABzTs1A2aFSy960zBI3nMM",
+  "node_id": "43:2",
+  "status": "READY_FOR_DEV",
+  "change_message": "New rectangle",
+  "related_links": [],
+  "passcode": "replace-with-a-long-random-secret",
+  "timestamp": "2025-05-14T23:28:40Z",
+  "triggered_by": { "id": "813845097374535682", "handle": "Dylan Field" },
+  "webhook_id": "434"
+}

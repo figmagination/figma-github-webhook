@@ -1,0 +1,12 @@
+.git*
+.env*
+.azure*
+local.settings.json
+data/
+test/
+scripts/
+infra/
+examples/
+Dockerfile
+README.md
+node_modules/

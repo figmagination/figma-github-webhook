@@ -1,0 +1,7 @@
+.env
+data/
+node_modules/
+*.log
+.azure/
+local.settings.json
+*.zip

@@ -105,7 +105,7 @@ export function prepareEvent(text, config) {
 
 export async function syncIssue(payload, saved, github) {
   if (saved && Date.parse(saved.timestamp) > Date.parse(payload.timestamp)) return null;
-  const labels = ['figma-ready-for-dev', `figma-node-id:${payload.node_id}`];
+  const labels = ['figma-ready-for-dev', `figma-node-id::${payload.node_id}`];
   const { marker, block } = renderBlock(payload);
   for (const label of labels) await github.ensureLabel(label);
   let issue;

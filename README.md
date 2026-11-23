@@ -3,7 +3,7 @@
 A Node.js app that receives `DEV_MODE_STATUS_UPDATE` events from Figma. Run it as a standalone server with SQLite, or deploy it to Azure Functions with durable Azure storage. For `READY_FOR_DEV`, it creates or updates one GitHub issue per Figma file + node and applies:
 
 - `figma-ready-for-dev`
-- `figma-node-id:<id>` — for example, `figma-node-id:43:2`
+- `figma-node-id::<id>` — for example, `figma-node-id::43:2`
 
 The issue includes a direct Figma link and the latest webhook payload, with the authentication passcode redacted. Additional payload fields are preserved. Each update replaces the app’s section of the issue body, preserving text outside that section, the issue title, other labels, and its open/closed state. Older payloads are not retained in the issue body; GitHub’s edit history and the event store retain earlier versions.
 

@@ -105,7 +105,7 @@ export function prepareEvent(text, config) {
 
 export async function syncIssue(payload, saved, github) {
   if (saved && Date.parse(saved.timestamp) > Date.parse(payload.timestamp)) return null;
-  const labels = ['figma-ready-for-dev', `figma-node-id::${payload.node_id}`];
+  const labels = ['figma-ready-for-dev'];
   const { marker, block } = renderBlock(payload);
   for (const label of labels) await github.ensureLabel(label);
   let issue;
@@ -113,7 +113,7 @@ export async function syncIssue(payload, saved, github) {
     try { issue = await github.request('GET', `/issues/${saved.issue_number}`); }
     catch (error) { if (error.status !== 404 && error.status !== 410) throw error; }
   }
-  issue ||= await github.findIssue(labels[1], marker);
+  issue ||= await github.findIssue(labels[0], marker);
   if (issue) {
     const body = issue.body || '';
     const start = body.indexOf(BEGIN);

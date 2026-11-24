@@ -31,7 +31,7 @@ test('creates issue with required labels, Figma link and redacted full payload',
   await app.drain();
   assert.equal(state.issues.length, 1);
   const issue = state.issues[0];
-  assert.deepEqual(issue.labels, ['figma-ready-for-dev', 'figma-node-id::43:2']);
+  assert.deepEqual(issue.labels, ['figma-ready-for-dev']);
   assert.ok(issue.body.includes('node-id=43%3A2'));
   assert.ok(issue.body.includes('New rectangle'));
   assert.ok(issue.body.includes('[REDACTED]'));

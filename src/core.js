@@ -72,7 +72,7 @@ export class GitHub {
 export function renderBlock(payload) {
   const identity = hash(`${payload.file_key}:${payload.node_id}`);
   const marker = `<!-- figma-component:${identity} -->`;
-  const url = `https://www.figma.com/design/${encodeURIComponent(payload.file_key)}?node-id=${encodeURIComponent(payload.node_id)}`;
+  const url = `https://www.figma.com/design/${encodeURIComponent(payload.file_key)}?node-id=${encodeURIComponent(payload.node_id)}&m=dev`;
   // HTML pre avoids untrusted Markdown fences/mentions escaping the payload block.
   const block = `${BEGIN}\n${marker}\n## Figma: ready for development\n\n[Open component in Figma](${url})\n\nNode: <code>${safe(payload.node_id)}</code> · Updated: ${safe(payload.timestamp)}\n\n### Latest webhook payload\n\n<pre>${safe(JSON.stringify(payload, null, 2))}</pre>\n${END}`;
   return { marker, block };

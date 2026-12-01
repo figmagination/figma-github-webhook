@@ -58,7 +58,8 @@ export function createAzureApp(config, store, { github = new GitHub(config), now
           await store.put(`event-${id}`, { done: false, attempts: event.attempts + 1, nextAttempt: now() + delay });
           // Only acknowledge the original after its replacement is safely persisted.
           await store.enqueue(id, delay);
-          context.error(JSON.stringify({ event: 'retry_scheduled', id, delay, status: error.status || null }));
+          context.error(JSON.stringify({ event: 'retry_scheduled', id, delay, status: error.status || null,
+            ...(error.code === 'ISSUE_IDENTITY_MISMATCH' ? { code: error.code } : {}) }));
         }
       } finally { await lock.release(); }
     },

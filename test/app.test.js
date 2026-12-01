@@ -4,7 +4,7 @@ import { listen, mockGitHub } from './github-helper.js';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createApp, readConfig } from '../src/app.js';
+import { createApp, readConfig, renderBlock } from '../src/app.js';
 
 // Based on Figma's documented DEV_MODE_STATUS_UPDATE example, not an invented shape.
 const sample = JSON.parse(readFileSync(new URL('../examples/ready-for-dev.json', import.meta.url)));
@@ -43,7 +43,12 @@ test('updates same issue, preserves human content/labels/title/state; ignores st
   const { app, post, state } = await setup(t);
   await post(); await app.drain();
   const issue = state.issues[0];
-  issue.body = `Human introduction\n\n${issue.body}\n\nHuman notes`;
+  const context = `<!-- figma-design-context:start -->
+[Open design in Figma Dev Mode](https://www.figma.com/design/${sample.file_key}?node-id=${sample.node_id.replace(':', '-')}&m=dev)
+File: ${sample.file_key} · Node: ${sample.node_id}
+<!-- figma-enrichment-provenance ${JSON.stringify({ file_key: sample.file_key, node_id: sample.node_id })} -->
+<!-- figma-design-context:end -->`;
+  issue.body = `Human introduction\n\n${context}\n\n${issue.body}\n\nHuman notes`;
   issue.labels.push('priority'); issue.title = 'Human title'; issue.state = 'closed';
   await post({ ...sample, timestamp: '2025-05-15T00:00:00Z', change_message: 'Updated rectangle' }); await app.drain();
   assert.equal(state.issues.length, 1);
@@ -51,6 +56,7 @@ test('updates same issue, preserves human content/labels/title/state; ignores st
   assert.ok(!issue.body.includes('New rectangle'));
   assert.ok(issue.body.startsWith('Human introduction'));
   assert.ok(issue.body.endsWith('Human notes'));
+  assert.ok(issue.body.includes(context));
   assert.ok(issue.labels.includes('priority'));
   assert.equal(issue.title, 'Human title'); assert.equal(issue.state, 'closed');
   await post({ ...sample, timestamp: '2025-05-14T23:29:00Z', change_message: 'Stale update' }); await app.drain();
@@ -65,6 +71,69 @@ test('duplicate and concurrent deliveries create only one issue; same node in tw
   assert.equal(state.issues.length, 1);
   await post({ ...sample, file_key: 'anotherFile' }); await app.drain();
   assert.equal(state.issues.length, 2);
+});
+
+test('rejects incorrect saved mappings without GitHub writes and recovers after mapping repair', async t => {
+  for (const other of [{ ...sample, node_id: '43:3' }, { ...sample, file_key: 'anotherFile' }]) {
+    await t.test(`${other.file_key}/${other.node_id}`, async t => {
+      const { app, post, state } = await setup(t);
+      await post(); await app.drain();
+      await post(other); await app.drain();
+      const before = structuredClone(state.issues);
+      app.db.prepare('UPDATE components SET issue_number=2 WHERE file_key=? AND node_id=?').run(sample.file_key, sample.node_id);
+      state.calls.length = 0;
+      const result = await post({ ...sample, timestamp: '2025-05-15T00:00:00Z' });
+      await app.drain();
+      assert.deepEqual(state.issues, before);
+      assert.ok(state.calls.every(c => c.method === 'GET'));
+      const pending = app.db.prepare('SELECT * FROM events WHERE id=?').get(result.body.id);
+      assert.equal(pending.done, 0);
+      assert.match(pending.last_error, /Issue #2 identity does not match/);
+      assert.equal(app.db.prepare('SELECT issue_number FROM components WHERE file_key=? AND node_id=?').get(sample.file_key, sample.node_id).issue_number, 2);
+
+      app.db.prepare('UPDATE components SET issue_number=1 WHERE file_key=? AND node_id=?').run(sample.file_key, sample.node_id);
+      app.db.prepare('UPDATE events SET next_attempt=0 WHERE id=?').run(result.body.id);
+      await app.drain();
+      assert.equal(app.db.prepare('SELECT done FROM events WHERE id=?').get(result.body.id).done, 1);
+      assert.equal(state.issues.length, 2);
+      assert.deepEqual(state.issues[1], before[1]);
+    });
+  }
+});
+
+test('rejects missing identity and conflicting enrichment even when the webhook marker matches', async t => {
+  const other = { ...sample, node_id: '16:206' };
+  const cases = [
+    ['missing webhook', issue => { issue.body = 'Human notes only'; }],
+    ['copied marker with different payload', issue => {
+      issue.body = renderBlock(other).block.replace(renderBlock(other).marker, renderBlock(sample).marker);
+    }],
+    ['existing title', issue => { issue.title = '[Figma] Sales home / 16:206'; }],
+    ['context target', issue => {
+      issue.body += `\n<!-- figma-design-context:start -->\nFile: ${sample.file_key} · Node: 16:206\n<!-- figma-design-context:end -->`;
+    }],
+    ['context link', issue => {
+      issue.body += `\n<!-- figma-design-context:start -->\n[Open design in Figma Dev Mode](https://www.figma.com/design/${sample.file_key}?node-id=16%3A206&m=dev)\n<!-- figma-design-context:end -->`;
+    }],
+    ...['file_key', 'fileKey'].map(key => [`${key} provenance`, issue => {
+      const nodeKey = key === 'file_key' ? 'node_id' : 'nodeId';
+      issue.body += `\n<!-- figma-design-context:start -->\n<!-- figma-enrichment-provenance ${JSON.stringify({ [key]: sample.file_key, [nodeKey]: other.node_id })} -->\n<!-- figma-design-context:end -->`;
+    }]),
+  ];
+  for (const [name, corrupt] of cases) await t.test(name, async t => {
+    const { app, post, state } = await setup(t);
+    await post(); await app.drain();
+    corrupt(state.issues[0]);
+    // Force fallback lookup as well as testing the saved-mapping path above.
+    if (name !== 'missing webhook') app.db.prepare('DELETE FROM components').run();
+    const before = structuredClone(state.issues);
+    state.calls.length = 0;
+    const result = await post({ ...sample, timestamp: '2025-05-15T00:00:00Z' });
+    await app.drain();
+    assert.deepEqual(state.issues, before);
+    assert.ok(state.calls.every(c => c.method === 'GET'));
+    assert.equal(app.db.prepare('SELECT done FROM events WHERE id=?').get(result.body.id).done, 0);
+  });
 });
 
 test('authenticates PING, rejects malformed input, ignores other statuses/events', async t => {

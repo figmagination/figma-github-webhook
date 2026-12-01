@@ -149,6 +149,27 @@ test('Azure retry state survives failure and recovers a lost GitHub create respo
   assert.equal(ctx.state.issues.length, 1);
 });
 
+test('Azure leaves a mismatched mapped issue untouched and records a retry', async t => {
+  const ctx = await setup(t);
+  await ctx.process((await ctx.post()).jsonBody.id);
+  const target = { ...sample, node_id: '2020:1389', timestamp: '2030-01-01T00:00:00Z' };
+  const key = `component-${hash(`${target.file_key}:${target.node_id}`)}`;
+  await ctx.store.put(key, { issue_number: 1, eventTimestamp: sample.timestamp });
+  const id = (await ctx.post(target)).jsonBody.id;
+  const before = structuredClone(ctx.state.issues);
+  ctx.state.calls.length = 0;
+  const errors = [];
+  await ctx.receiver.process({ id, partition: ctx.store.partition }, { info() {}, error: message => errors.push(JSON.parse(message)) });
+  assert.deepEqual(ctx.state.issues, before);
+  assert.ok(ctx.state.calls.every(c => c.method === 'GET'));
+  const event = await ctx.store.get(`event-${id}`);
+  assert.equal(event.done, false);
+  assert.equal(event.attempts, 1);
+  assert.ok(event.nextAttempt > 0);
+  assert.equal((await ctx.store.get(key)).eventTimestamp, sample.timestamp);
+  assert.equal(errors[0].code, 'ISSUE_IDENTITY_MISMATCH');
+});
+
 test('Azure does not acknowledge a failed retry enqueue and rejects foreign queue messages', async t => {
   const ctx = await setup(t);
   const id = (await ctx.post()).jsonBody.id;

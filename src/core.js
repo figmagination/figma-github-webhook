@@ -103,17 +103,69 @@ export function prepareEvent(text, config) {
   return { id: hash(canonical(stored)), serialized };
 }
 
+function verifyIssueIdentity(issue, payload, marker) {
+  const reject = () => {
+    const error = new Error(`Issue #${issue.number} identity does not match the Figma event`);
+    error.code = 'ISSUE_IDENTITY_MISMATCH';
+    throw error;
+  };
+  const matches = identity => identity && identity.file_key === payload.file_key && identity.node_id === payload.node_id;
+  const body = issue.body || '';
+  const start = body.indexOf(BEGIN);
+  const end = body.indexOf(END);
+  if (issue.pull_request || start === -1 || end < start
+    || body.indexOf(BEGIN, start + BEGIN.length) !== -1
+    || body.indexOf(END, end + END.length) !== -1) reject();
+  const block = body.slice(start, end + END.length);
+  const markers = block.match(/<!-- figma-component:[\s\S]*?-->/g) || [];
+  if (markers.length !== 1 || markers[0] !== marker) reject();
+  const raw = block.match(/<pre>([\s\S]*?)<\/pre>/)?.[1];
+  let previous;
+  try {
+    // Decode exactly once, matching renderBlock's escaping order.
+    previous = JSON.parse(raw.replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&'));
+  } catch { reject(); }
+  if (!matches(previous)) reject();
+
+  // Enrichment survives webhook updates. Cross-check it so a previously
+  // overwritten block cannot silently legitimize a bad mapping on the next retry.
+  const context = body.match(/<!-- figma-design-context:start -->([\s\S]*?)<!-- figma-design-context:end -->/)?.[1];
+  if (context) {
+    for (const entry of context.matchAll(/<!-- figma-enrichment-provenance\s+([\s\S]*?)-->/g)) {
+      let identity;
+      try { identity = JSON.parse(entry[1]); } catch { reject(); }
+      if (!matches({ file_key: identity?.file_key ?? identity?.fileKey, node_id: identity?.node_id ?? identity?.nodeId })) reject();
+    }
+    const fields = context.match(/File:\s*([a-zA-Z0-9_-]+)\s*·\s*Node:\s*(\d+:\d+)/);
+    if (fields && !matches({ file_key: fields[1], node_id: fields[2] })) reject();
+    const link = context.match(/\[Open design in Figma Dev Mode\]\((https:\/\/[^\s)]+)\)/)?.[1];
+    if (link) {
+      let url;
+      try { url = new URL(link); } catch { reject(); }
+      const file = url.pathname.match(/^\/(?:design|file)\/([^/]+)/)?.[1];
+      const node = url.searchParams.get('node-id')?.replace(/^(\d+)-(\d+)$/, '$1:$2');
+      if (!matches({ file_key: file, node_id: node })) reject();
+    }
+  }
+  // Only interpret the explicit node suffix used by this app/its enrichment.
+  // Arbitrary human titles remain supported and are never rewritten.
+  const titleNode = issue.title?.match(/^\[Figma\].*\/\s*(\d+:\d+)\s*$/)?.[1];
+  if (titleNode && titleNode !== payload.node_id) reject();
+}
+
 export async function syncIssue(payload, saved, github) {
   if (saved && Date.parse(saved.timestamp) > Date.parse(payload.timestamp)) return null;
   const labels = ['figma-ready-for-dev'];
   const { marker, block } = renderBlock(payload);
-  for (const label of labels) await github.ensureLabel(label);
   let issue;
   if (saved) {
     try { issue = await github.request('GET', `/issues/${saved.issue_number}`); }
     catch (error) { if (error.status !== 404 && error.status !== 410) throw error; }
   }
   issue ||= await github.findIssue(labels[0], marker);
+  if (issue) verifyIssueIdentity(issue, payload, marker);
+  // Validate before any GitHub writes, including label creation.
+  for (const label of labels) await github.ensureLabel(label);
   if (issue) {
     const body = issue.body || '';
     const start = body.indexOf(BEGIN);
